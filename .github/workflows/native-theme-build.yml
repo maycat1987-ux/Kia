@@ -1,0 +1,129 @@
+name: Build resource-only TS20 theme
+on:
+  push:
+    paths:
+      - .github/workflows/native-theme-build.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch and verify public TS20 sample
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,json,hashlib
+          api='https://cloud-api.yandex.net/v1/disk/public/resources/download'
+          key='https://disk.yandex.ru/d/L7ZpJIxt6HzaWA'
+          with urllib.request.urlopen(api+'?'+urllib.parse.urlencode({'public_key':key,'path':'/SPF_TS20.apk'}),timeout=30) as r:
+              url=json.load(r)['href']
+          with urllib.request.urlopen(url,timeout=60) as r:
+              data=r.read(100_000_001)
+          assert hashlib.sha256(data).hexdigest()=='23e51c29fd9d74673ce502b691bcbf310c26d8b2b1d039af80c496c3bddc5b14'
+          open('sample.apk','wb').write(data)
+          PY
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify sample.apk
+      - name: Compile independent theme manifest
+        run: |
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="launcher.variety.theme.plugin.kia_glss" android:versionCode="1" android:versionName="0.1-native">
+            <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="26"/>
+            <application android:hasCode="false" android:allowBackup="false" android:supportsRtl="true" android:label="KIA Black &amp; Red">
+              <meta-data android:name="launcher.variety.theme.plugin" android:value="kia_glss"/>
+              <meta-data android:name="support_systemui" android:value="false"/>
+              <meta-data android:name="support_systemui_night" android:value="false"/>
+              <meta-data android:name="support_night" android:value="true"/>
+            </application>
+          </manifest>
+          EOF
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest AndroidManifest.xml -o manifest.apk
+      - name: Recolour resources and package without third-party executable code
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pillow
+          python3 - <<'PY'
+          import io,json,struct,zipfile,os
+          from PIL import Image,ImageOps,ImageDraw
+          old='launcher.variety.theme.plugin.sfp_ts20'
+          new='launcher.variety.theme.plugin.kia_glss'
+          assert len(old)==len(new)
+          def patch_table(b):
+              # Android ResTable_package has a fixed UTF-16 package-name field at offset 12.
+              a=bytearray(b)
+              pos=struct.unpack_from('<H',a,2)[0]
+              found=0
+              while pos<len(a):
+                  typ,header,size=struct.unpack_from('<HHI',a,pos)
+                  assert size>=header>=8 and pos+size<=len(a)
+                  if typ==0x0200:
+                      name=bytes(a[pos+12:pos+268]).decode('utf-16le').split('\0')[0]
+                      if name==old:
+                          a[pos+12:pos+268]=new.encode('utf-16le').ljust(256,b'\0')
+                          found+=1
+                  pos+=size
+              assert found==1,found
+              return bytes(a)
+          def recolour(data,name):
+              im=Image.open(io.BytesIO(data)).convert('RGBA')
+              w,h=im.size
+              # Preserve alpha and the original geometry. Tone only decorative backgrounds.
+              l=ImageOps.grayscale(im)
+              panel=ImageOps.colorize(l,black='#090a0d',mid='#202127',white='#4d333a',midpoint=160).convert('RGBA')
+              panel.putalpha(im.getchannel('A'))
+              out=io.BytesIO()
+              panel.save(out,format='PNG',optimize=True)
+              return out.getvalue()
+          allow={'app_bg','apps_bg','apps_bg_01','bg_music','bottom_bg','dh_bg','dh_bg1','dh_bg_s','music_bg','page_bg_01','setting_window_bg','sfp_bg','tb_bg1','tb_bg2','tb_bg3','time_bg','weather_bg','znz_bg','hotseat_bg','hotseat_bg1','hotseat_bg_1280','hotseat_bg_720','media_bg','bg_time','bg_weather','bg_btmusic','bg_radio'}
+          changed=[]
+          os.makedirs('output',exist_ok=True)
+          with zipfile.ZipFile('sample.apk') as src,zipfile.ZipFile('manifest.apk') as mf,zipfile.ZipFile('raw.apk','w',zipfile.ZIP_DEFLATED) as dst:
+              dst.writestr('AndroidManifest.xml',mf.read('AndroidManifest.xml'))
+              for item in src.infolist():
+                  n=item.filename
+                  if n.startswith('META-INF/') or n=='AndroidManifest.xml' or n.endswith('.dex') or n.startswith('lib/') or n.lower().endswith('.apk') or n.endswith('/'):
+                      continue
+                  b=src.read(item)
+                  if n=='resources.arsc':
+                      b=patch_table(b)
+                  elif n=='assets/import_theme_info_config.json':
+                      j=json.loads(b)
+                      j['themeId']='202612030001'
+                      j['themeName']='KIA Black & Red'
+                      # Preserve entitlement/linkage fields; no authorization checks are removed.
+                      b=json.dumps(j,ensure_ascii=False,indent=2).encode()
+                  elif n=='assets/.gen/c.json':
+                      j=json.loads(b)
+                      j['support_systemui_night']=False
+                      if 'support_systemui' in j:j['support_systemui']=False
+                      b=json.dumps(j,ensure_ascii=False,separators=(',',':')).encode()
+                  elif n.startswith('res/') and '-night' in n.split('/')[1] and n.lower().endswith('.png') and not n.endswith('.9.png') and os.path.basename(n)[:-4] in allow:
+                      b=recolour(b,n);changed.append(n)
+                  dst.writestr(n,b,compress_type=zipfile.ZIP_STORED if n=='resources.arsc' else item.compress_type)
+          assert changed
+          print('Updated night resources:',len(changed))
+          print('\n'.join(changed))
+          with zipfile.ZipFile('raw.apk') as z:
+              assert not any(n.endswith(('.dex','.apk')) or n.startswith('lib/') for n in z.namelist())
+              assert z.testzip() is None
+              print('Native theme import config:',z.read('assets/import_theme_info_config.json').decode())
+          PY
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/zipalign" -f -p 4 raw.apk aligned.apk
+          keytool -genkeypair -keystore "$RUNNER_TEMP/native-test.jks" -storepass changeit -keypass changeit -alias native -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=KIA Liquid Glass Theme Test"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/native-test.jks" --ks-pass pass:changeit --key-pass pass:changeit --v1-signing-enabled true --v2-signing-enabled true --out output/KIA-BlackRed-TS20-Native-0.1.apk aligned.apk
+          "$BT/apksigner" verify --verbose output/KIA-BlackRed-TS20-Native-0.1.apk
+          "$BT/zipalign" -c 4 output/KIA-BlackRed-TS20-Native-0.1.apk
+          "$BT/aapt" dump xmltree output/KIA-BlackRed-TS20-Native-0.1.apk AndroidManifest.xml
+          "$BT/aapt" dump resources output/KIA-BlackRed-TS20-Native-0.1.apk > resources.txt
+          grep -m1 'launcher.variety.theme.plugin.kia_glss' resources.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KIA-BlackRed-TS20-Native-test
+          path: output/KIA-BlackRed-TS20-Native-0.1.apk
+          retention-days: 1
+          if-no-files-found: error
