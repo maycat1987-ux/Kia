@@ -1,0 +1,31 @@
+name: Inspect native theme samples
+on:
+  push:
+    paths:
+      - .github/workflows/native-theme-inspect.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: List public theme folder
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, json
+          key='https://disk.yandex.ru/d/L7ZpJIxt6HzaWA'
+          api='https://cloud-api.yandex.net/v1/disk/public/resources'
+          def list_folder(path=None):
+              args={'public_key':key,'limit':100}
+              if path: args['path']=path
+              with urllib.request.urlopen(api+'?'+urllib.parse.urlencode(args),timeout=15) as r:
+                  return json.load(r)
+          root=list_folder()
+          def walk(d,depth=0):
+              for item in d.get('_embedded',{}).get('items',[]):
+                  print(item['type'],item['path'],item.get('size',0),flush=True)
+                  if item['type']=='dir' and depth<2 and ('ts20' in item['name'].lower() or depth==0):
+                      walk(list_folder(item['path']),depth+1)
+          walk(root)
+          PY
