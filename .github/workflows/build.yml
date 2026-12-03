@@ -33,9 +33,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon :app:assembleDebug
+      - name: Build compatibility APK
+        run: |
+          sed -i "s/versionCode 2; versionName '0.1.1-alpha'/versionCode 3; versionName '0.1.2-compat'/" app/build.gradle
+          gradle --no-daemon :app:assembleRelease
+          keytool -genkeypair -keystore "$RUNNER_TEMP/compat.jks" -storepass changeit -keypass changeit -alias compat -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KIA Liquid Glass Test"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/compat.jks" --ks-pass pass:changeit --key-pass pass:changeit --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out KIA-LiquidGlass-0.1.2-compat.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose --print-certs KIA-LiquidGlass-0.1.2-compat.apk
+          "$BT/aapt" dump badging KIA-LiquidGlass-0.1.2-compat.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KIA-LiquidGlass-test-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: KIA-LiquidGlass-compat
+          path: KIA-LiquidGlass-0.1.2-compat.apk
           if-no-files-found: error
