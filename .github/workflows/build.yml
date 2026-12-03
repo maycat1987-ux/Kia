@@ -37,13 +37,22 @@ jobs:
         run: |
           sed -i "s/versionCode 2; versionName '0.1.1-alpha'/versionCode 3; versionName '0.1.2-compat'/" app/build.gradle
           sed -i "s/targetSdk 32/targetSdk 35/" app/build.gradle
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/kia_icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+            <path android:fillColor="#15151A" android:pathData="M0,0h48v48h-48z"/>
+            <path android:strokeColor="#ED4053" android:strokeWidth="2" android:fillColor="#00000000" android:pathData="M8,29L12,21L19,16L29,16L36,21L40,29L37,34L11,34Z"/>
+            <path android:fillColor="#EEEEEE" android:pathData="M11,26h8v3h-8z M29,26h8v3h-8z"/>
+          </vector>
+          EOF
+          sed -i 's|@android:drawable/ic_menu_compass|@drawable/kia_icon|' app/src/main/AndroidManifest.xml
           gradle --no-daemon :app:assembleRelease
           keytool -genkeypair -keystore "$RUNNER_TEMP/compat.jks" -storepass changeit -keypass changeit -alias compat -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KIA Liquid Glass Test"
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/compat.jks" --ks-pass pass:changeit --key-pass pass:changeit --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out KIA-LiquidGlass-0.1.2-compat.apk "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --verbose --print-certs KIA-LiquidGlass-0.1.2-compat.apk
-          "$BT/aapt" dump badging KIA-LiquidGlass-0.1.2-compat.apk
+          "$BT/aapt" dump badging KIA-LiquidGlass-0.1.2-compat.apk | head -20
       - uses: actions/upload-artifact@v4
         with:
           name: KIA-LiquidGlass-compat
