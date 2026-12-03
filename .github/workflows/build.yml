@@ -36,6 +36,7 @@ jobs:
       - name: Build compatibility APK
         run: |
           sed -i "s/versionCode 2; versionName '0.1.1-alpha'/versionCode 3; versionName '0.1.2-compat'/" app/build.gradle
+          sed -i "s/targetSdk 32/targetSdk 35/" app/build.gradle
           gradle --no-daemon :app:assembleRelease
           keytool -genkeypair -keystore "$RUNNER_TEMP/compat.jks" -storepass changeit -keypass changeit -alias compat -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KIA Liquid Glass Test"
           BT="$ANDROID_HOME/build-tools/35.0.0"
