@@ -10,22 +10,32 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: List public theme folder
+      - name: Fetch and inspect published sample
         run: |
           python3 - <<'PY'
-          import urllib.request, urllib.parse, json
+          import urllib.request,urllib.parse,json,zipfile,hashlib,collections
           key='https://disk.yandex.ru/d/L7ZpJIxt6HzaWA'
-          api='https://cloud-api.yandex.net/v1/disk/public/resources'
-          def list_folder(path=None):
-              args={'public_key':key,'limit':100}
-              if path: args['path']=path
-              with urllib.request.urlopen(api+'?'+urllib.parse.urlencode(args),timeout=15) as r:
-                  return json.load(r)
-          root=list_folder()
-          def walk(d,depth=0):
-              for item in d.get('_embedded',{}).get('items',[]):
-                  print(item['type'],item['path'],item.get('size',0),flush=True)
-                  if item['type']=='dir' and depth<2 and ('ts20' in item['name'].lower() or depth==0):
-                      walk(list_folder(item['path']),depth+1)
-          walk(root)
+          api='https://cloud-api.yandex.net/v1/disk/public/resources/download'
+          with urllib.request.urlopen(api+'?'+urllib.parse.urlencode({'public_key':key,'path':'/SPF_TS20.apk'}),timeout=30) as r:
+              url=json.load(r)['href']
+          with urllib.request.urlopen(url,timeout=60) as r:
+              data=r.read(100_000_001)
+          assert len(data)<100_000_001
+          open('sample.apk','wb').write(data)
+          print('SHA256',hashlib.sha256(data).hexdigest())
+          with zipfile.ZipFile('sample.apk') as z:
+              print('Entries',len(z.namelist()))
+              print(collections.Counter(n.split('/')[0] for n in z.namelist()))
+              for n in z.namelist():
+                  if n.startswith('assets/') and not n.endswith('/'):
+                      print('ASSET',n,z.getinfo(n).file_size)
+                      if n.endswith('.json') and z.getinfo(n).file_size<10000:
+                          print(z.read(n).decode('utf-8',errors='replace')[:3000])
+              for n in z.namelist():
+                  if n.startswith('res/') and any(k in n.lower() for k in ('bg','wallpaper','clock','background','preview','theme','music','navi')):
+                      print('RES',n,z.getinfo(n).file_size)
           PY
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt" dump badging sample.apk | head -35 || true
+          "$BT/aapt" dump xmltree sample.apk AndroidManifest.xml | head -100 || true
+          "$BT/apksigner" verify --verbose --print-certs sample.apk || true
